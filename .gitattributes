@@ -1,0 +1,5 @@
+# The Linux app verifies source files, command dictionaries and patches byte for byte.
+* text=auto eol=lf
+*.dict -text
+*.patch text eol=lf
+*.sh text eol=lf

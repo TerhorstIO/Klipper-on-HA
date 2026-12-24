@@ -1,0 +1,32 @@
+# Personal configurations, snapshots and print jobs
+/printer_data/
+/config/
+/backups/
+/secrets.yaml
+**/.env
+**/.env.*
+*.key
+*.pem
+*.log
+*.bak
+*.gcode
+*.gcode.gz
+*.bgcode
+*.3mf
+*.stl
+*.zip
+*.tar
+*.tar.gz
+*.cfg.bak
+printer-????????_??????.cfg
+printer_autosave.cfg
+
+# Local tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

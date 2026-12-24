@@ -1,0 +1,38 @@
+name: Klipper on HA
+version: "0.1.4"
+slug: mp_delta_pro
+description: "Klipper, Moonraker und Mainsail für den Monoprice MP Delta Pro mit Lerdge-X und optionalem Touchdisplay."
+arch:
+  - amd64
+startup: application
+boot: manual
+init: true
+timeout: 45
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_title: Klipper on HA
+panel_icon: mdi:printer-3d
+panel_admin: true
+services:
+  - mqtt:want
+devices:
+  - /dev/ttyUSB0
+  - /dev/ttyUSB1
+map:
+  - type: app_config
+    read_only: false
+backup_exclude:
+  - "printer_data/logs/*"
+  - "printer_data/comms/*"
+  - ".cache/*"
+options:
+  mode: diagnose
+  usb_port: "off"
+  screen: false
+  mqtt_status: false
+schema:
+  mode: list(diagnose|test|druck)
+  usb_port: str
+  screen: bool
+  mqtt_status: bool?

@@ -1,0 +1,165 @@
+--- a/klippy/klippy.py
++++ b/klippy/klippy.py
+@@ -32,6 +32,7 @@
+         self.reactor.register_callback(self._connect)
+         self.state_message = message_startup
+         self.in_shutdown_state = False
++        self.mp_shutdown_count = 0
+         self.run_result = None
+         self.event_handlers = {}
+         self.objects = collections.OrderedDict()
+@@ -202,6 +203,9 @@
+         if self.bglogger is not None:
+             self.bglogger.set_rollover_info(name, info)
+     def invoke_shutdown(self, msg, details={}):
++        # A later emergency stop must veto a pending cold host reconnect,
++        # even though Klipper retains the first shutdown message.
++        self.mp_shutdown_count += 1
+         if self.in_shutdown_state:
+             return
+         logging.error("Transition to shutdown state: %s", msg)
+--- a/klippy/mcu.py
++++ b/klippy/mcu.py
+@@ -692,6 +692,9 @@
+         start_reason = self._printer.get_start_args().get("start_reason")
+         if start_reason == 'firmware_restart':
+             return
++        if self._printer.lookup_object('mp_kaltstart', None) is not None:
++            raise error("MCU '%s' needs manual verification before reset: %s"
++                        % (self._name, reason))
+         logging.info("Attempting automated MCU '%s' restart: %s",
+                      self._name, reason)
+         self._printer.request_exit('firmware_restart')
+--- a/klippy/extras/mp_kaltstart.py
++++ b/klippy/extras/mp_kaltstart.py
+@@ -7,11 +7,13 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ # Adapted for the HAOS Lerdge-X USB port, 2026-12-24.
+ import mp_uart
++import msgproto
+ import logging
+ import os
+ from pathlib import Path
+ 
+ LOSS = "Lost communication with MCU 'mcu'"
++BOOT = "MCU 'mcu' spontaneous restart"
+ NO_BOARD = "mcu 'mcu': Unable to connect"
+ MOTORS = {"stepper_a", "stepper_b", "stepper_c", "extruder"}
+ 
+@@ -52,7 +54,7 @@
+         self.args = p.get_start_args()
+         self.previous = self.since = None
+         self.reason = None
+-        self.retry = 0
++        self.may_wait = False
+         self.fd = None
+         self.parser = None
+         self.buffer = b''
+@@ -60,13 +62,12 @@
+         if 'debugoutput' in self.args or 'debuginput' in self.args:
+             return
+         # start_args survives a Klippy host reload only in this process.
+-        # Consume the one-shot handoff even if this session never connects.
++        # Remember only a verified reconnect or the very first host startup.
+         pending = self.args.pop('mp_cold_retry', None)
+         self.signature = self._config()
+-        if (pending and self.args.get('start_reason') == 'restart'
+-                and self.signature and pending[0] == self.signature):
+-            self.retry = 1
+-            self.parser = pending[1]
++        start = self.args.get('start_reason')
++        self.may_wait = bool(self.signature and (start == 'startup' or (
++            start == 'restart' and pending == self.signature)))
+         p.register_event_handler('klippy:ready', self._ready)
+         p.register_event_handler('klippy:analyze_shutdown', self._lost)
+         p.register_event_handler('klippy:notify_mcu_error', self._failed)
+@@ -87,7 +88,7 @@
+             return False
+ 
+     def _ready(self):
+-        self.retry = 0
++        self.may_wait = False
+         self.parser = None
+         self.reason = None
+         self.reactor.register_timer(self._poll, self.reactor.NOW)
+@@ -106,28 +107,35 @@
+     def _lost(self, msg, details):
+         now = self.reactor.monotonic()
+         self.reason = None
+-        if (msg != LOSS or self.since is None or now - self.since < 30.
++        if (msg not in (LOSS, BOOT) or self.since is None or now - self.since < 30.
+                 or now - self.previous > 3. or not self._cold(now)):
+             return
+         try:
+             mcu = self.printer.lookup_object('mcu')
+-            if mcu._conn_helper.get_serialport() != (mp_uart.PORT, mp_uart.BAUD):
++            if (mcu._conn_helper.is_shutdown() or
++                    mcu._conn_helper.get_serialport() != (mp_uart.PORT, mp_uart.BAUD)):
+                 return
+-            self.parser = mcu._serial.get_msgparser()
+-            self.parser.lookup_msgid('starting')
++            mcu._serial.get_msgparser().lookup_msgid('starting')
+         except Exception:
+             return
+-        self._schedule(LOSS, 2.)
++        self._schedule(msg, 2.)
+ 
+     def _failed(self, msg, details):
+         # The native UART handshake times out after about 90 seconds.
+-        # A protocol/config error, MCU shutdown, or normal Pi boot never qualifies.
+-        if (self.retry == 1 and msg == 'MCU error during connect'
++        # No serial writes or periodic restarts while the board stays off.
++        if (self.may_wait and msg == 'MCU error during connect'
+                 and details.get('error') == NO_BOARD and not self.printer.is_shutdown()):
+             try:
+                 # Only after Klipper's own SerialReader closed its port.
+-                if self.printer.lookup_object('mcu')._serial.serial_dev is not None:
++                mcu = self.printer.lookup_object('mcu')
++                if (self.fd is not None or self._config() != self.signature
++                        or mcu._serial.serial_dev is not None or mcu._conn_helper.is_shutdown()
++                        or mcu._conn_helper.get_serialport() != (mp_uart.PORT, mp_uart.BAUD)):
+                     return
++                self.parser = msgproto.MessageParser()
++                dictionary = Path(mp_uart.__file__).with_name('mp_klipper.dict')
++                self.parser.process_identify(dictionary.read_bytes(), decompress=False)
++                self.starting = bytes(self.parser.create_command('starting'))
+                 self.fd = listen_port(mp_uart.PORT)
+                 self.reactor.register_timer(self._listen, self.reactor.NOW)
+                 logging.info('mp_kaltstart: waiting for MCU boot')
+@@ -152,7 +160,7 @@
+                 n = self.parser.check_packet(packet)
+                 if n <= 5:
+                     continue
+-                if self.parser.parse(packet[:n])['#name'] == 'starting':
++                if packet[2:n-3] == self.starting:
+                     self._close()
+                     self._schedule(NO_BOARD, 0.5)
+                     return self.reactor.NEVER
+@@ -175,13 +183,21 @@
+             return self.reactor.NEVER
+         if msg.split('\n', 1)[0] != reason:
+             return self.reactor.NEVER
+-        if reason == LOSS:
+-            if state != 'shutdown' or not self._cold(now, fresh=False):
++        if reason in (LOSS, BOOT):
++            if (state != 'shutdown' or self.printer.mp_shutdown_count != 1
++                    or not self._cold(now, fresh=False)):
+                 return self.reactor.NEVER
+-            self.args['mp_cold_retry'] = (self.signature, self.parser)
+-        elif state != 'error' or not self.retry or self.printer.is_shutdown():
+-            return self.reactor.NEVER
+-        logging.info('mp_kaltstart: cold idle, host reconnect %s', self.retry + 1)
++        elif state != 'error' or not self.may_wait or self.printer.is_shutdown():
++            return self.reactor.NEVER
++        try:
++            if self.printer.lookup_object('mcu')._conn_helper.is_shutdown():
++                return self.reactor.NEVER
++            mp_uart.verify_port(mp_uart.PORT)
++        except Exception:
++            logging.exception('mp_kaltstart: reconnect blocked')
++            return self.reactor.NEVER
++        self.args['mp_cold_retry'] = self.signature
++        logging.info('mp_kaltstart: host reconnect after %s', reason)
+         self.printer.request_exit('restart')
+         return self.reactor.NEVER
+ 

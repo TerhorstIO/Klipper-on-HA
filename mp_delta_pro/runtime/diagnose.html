@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MP Delta Pro · USB-Diagnose</title>
+<style>
+:root{color-scheme:light dark;--bg:#eff3f4;--ink:#152e38;--muted:#526773;--card:white;--line:#cbd9dc;--teal:#026756;--mint:#d6f4ea;--gold:#ffebbb;--brown:#744800}
+@media(prefers-color-scheme:dark){:root{--bg:#10191f;--ink:#edf5f6;--muted:#a4bdc8;--card:#1b2a34;--line:#334956;--teal:#6be0c3;--mint:#123e36;--gold:#483418;--brown:#ffd582}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.53 system-ui,sans-serif}
+main{width:min(900px,92%);margin:clamp(20px,5vw,62px) auto}header{display:flex;align-items:center;gap:12px;padding-bottom:22px;border-bottom:1px solid var(--line);font-size:17px}
+svg{color:var(--teal)}header span{margin-left:auto;background:var(--mint);color:var(--teal);font-size:13px;font-weight:650;padding:5px 13px;border-radius:20px}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.15;letter-spacing:-.03em;margin:28px 0 10px}p{color:var(--muted);max-width:70ch;margin:0 0 20px}
+article{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:15px}
+section{padding:18px 20px;background:var(--card);border-radius:14px;border:1px solid var(--line)}
+section div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px}h3{font-size:18px;margin:0}
+section span{font-size:13px;font-weight:600;color:var(--muted)}
+.candidate{border-color:var(--teal)}.candidate span{color:var(--teal)}small{display:block;color:var(--muted);margin:18px 0 4px}
+code{font:500 15px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+h2{font-size:21px;margin:30px 0 12px}ol{margin:0 0 26px;padding-left:23px}li{margin:8px 0;padding-left:5px}li::marker{font-weight:bold;color:var(--teal)}
+a{display:inline-block;text-decoration:none;padding:10px 18px;font-weight:650;color:var(--card);background:var(--teal);border-radius:8px}
+aside{padding:12px 17px;border-radius:10px;background:var(--gold);color:var(--brown);margin:20px 0}
+</style>
+<main>
+<header><svg width="35" height="35" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"><path d="M4 5h28v26H4zM5 8l13 11L31 8M9 29h18M14 17h8l-1 5-3 3-3-3z"/></svg><strong>MP Delta Pro</strong><span>Nur Diagnose</span></header>
+<h1>USB-Anschluss zuordnen</h1>
+<p>Die App liest nur die Geräteinformationen. Klipper ist aus, alle seriellen Anschlüsse bleiben geschlossen.</p>
+<!--notice-->
+<article><!--ports--></article>
+<h2>Welcher Adapter gehört zum Drucker?</h2>
+<ol>
+<li>Den USB-UART-Adapter zunächst ohne Verbindung zur Druckerplatine prüfen. Zigbee bleibt angeschlossen.</li>
+<li>Nur den Druckeradapter vom Server abziehen und die Ansicht aktualisieren. Die Karte für <b>1-2</b> muss verschwinden. Zigbee bleibt an <b>1-4</b>.</li>
+<li>Den Adapter wieder in dieselbe USB-Buchse stecken und erneut aktualisieren. Nur bei eindeutiger Zuordnung den <b>Portcode</b> kopieren. Die ttyUSB-Nummern können wechseln.</li>
+<li>Den Portcode in der App-Konfiguration unter <b>Bestätigter Druckeranschluss</b> eintragen. Vor dem Wechsel zu <b>test</b> die Hinweise zur Verkabelung in der Dokumentation lesen.</li>
+</ol>
+<a href="./">Ansicht aktualisieren</a>
+</main>
+</html>

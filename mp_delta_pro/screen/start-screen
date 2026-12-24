@@ -1,0 +1,180 @@
+#!/opt/ks-env/bin/python3
+"""Own only the X server, GTK screen and serial display relay."""
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+UI = Path("/opt/KlipperScreen")
+ASSETS = Path("/opt/mp/screen")
+SOCKET = Path("/data/printer_data/comms/klippy.sock")
+DISPLAY = ":99"
+STOP = False
+
+
+def stop(signum, frame):
+    global STOP
+    STOP = True
+
+
+def terminate(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def visible(dpy):
+    from Xlib import X, error
+    for window in dpy.screen().root.query_tree().children:
+        try:
+            if window.get_attributes().map_state != X.IsViewable:
+                continue
+            geom = window.get_geometry()
+            if geom.width >= 460 and geom.height >= 300 and "KlipperScreen" in (window.get_wm_name() or ""):
+                return True
+        except error.BadWindow:
+            continue
+    return False
+
+
+def configure(private, test):
+    # Avoid inheriting a desktop, proxy, external D-Bus or supervisor credentials.
+    for key in list(os.environ):
+        if key not in {"PATH", "LANG", "LC_ALL", "TZ"}:
+            del os.environ[key]
+    home = private if test else Path("/data")
+    cfg = (private if test else Path("/config")) / "KlipperScreen-lerdge.conf"
+    log = (private if test else home / "printer_data/logs") / "KlipperScreen-lerdge.log"
+    if not cfg.exists():
+        with cfg.open("xb") as out:
+            out.write((ASSETS / cfg.name).read_bytes())
+    log.parent.mkdir(exist_ok=True, parents=True)
+    auth = private / "Xauthority"
+    os.environ.update(
+        HOME=str(home), DISPLAY=DISPLAY, XAUTHORITY=str(auth), GDK_BACKEND="x11",
+        XDG_RUNTIME_DIR=str(private), XDG_CONFIG_HOME=str(private / "config"),
+        XDG_CACHE_HOME=str(private / "cache"), GSETTINGS_BACKEND="memory",
+        GIO_USE_VFS="local", NO_AT_BRIDGE="1", OPENBLAS_NUM_THREADS="1",
+        PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1", NO_PROXY="127.0.0.1",
+    )
+    gtk = private / "config/gtk-3.0"
+    gtk.mkdir(parents=True)
+    (gtk / "settings.ini").write_bytes((ASSETS / "settings.ini").read_bytes())
+    # /tmp may be a fresh tmpfs, depending on Supervisor configuration.
+    xdir = Path("/tmp/.X11-unix")
+    if not xdir.is_dir():
+        xdir.mkdir()
+        xdir.chmod(0o1777)
+    auth.touch(mode=0o600)
+    subprocess.run(["xauth", "-q", "-f", str(auth)],
+                   input=f"add {DISPLAY} . {secrets.token_hex(16)}\n",
+                   text=True, check=True, timeout=5)
+    return cfg, log, auth
+
+
+def monitor(private, children, test):
+    cfg, log, auth = configure(private, test)
+    from Xlib import display
+    frame = private / "Xvfb_screen0"
+
+    def spawn(name, argv, **kwargs):
+        children[name] = subprocess.Popen(argv, cwd=UI, **kwargs)
+
+    def check():
+        for name, p in children.items():
+            if p.poll() is not None:
+                raise RuntimeError(f"{name} exited with code {p.returncode}")
+
+    spawn("Xvfb", ["Xvfb", DISPLAY, "-screen", "0", "480x320x24",
+                   "-fbdir", str(private), "-auth", str(auth),
+                   "-nolisten", "tcp", "-noreset", "-s", "0"])
+    deadline = time.monotonic() + 10
+    while not STOP:
+        check()
+        try:
+            dpy = display.Display(DISPLAY)
+            break
+        except (OSError, display.error.DisplayConnectionError):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Xvfb not ready after 10 s")
+            time.sleep(0.2)
+    else:
+        return
+    if not dpy.has_extension("XTEST"):
+        raise RuntimeError("XTEST missing, touch unavailable")
+
+    cmd = [sys.executable, "-B"]
+    if test:
+        # Render the real German UI in the image build, without opening any
+        # Moonraker connection or accessing printer data and hardware.
+        cmd += ["-c", (
+            "import screen; "
+            "screen.KlippyWebsocket.initial_connect = lambda self: "
+            "screen.logging.info('MP UI offline connection check'); "
+            "screen.main()"
+        )]
+    else:
+        cmd += [str(UI / "screen.py")]
+    spawn("KlipperScreen", cmd + ["-c", str(cfg), "-l", str(log)],
+          stdout=None if test else subprocess.DEVNULL)
+    first_visible = None
+    missing_since = time.monotonic()
+    while not STOP:
+        check()
+        now = time.monotonic()
+        if visible(dpy):
+            missing_since = now
+            if first_visible is None:
+                first_visible = now
+            elif now - first_visible >= 1.5 and "Mirror" not in children:
+                if test:
+                    sys.path.insert(0, str(ASSETS))
+                    from lerdge_mirror import XwdFrame
+                    fb = XwdFrame(frame)
+                    image = fb.to_rgb565(fb.read_raw())
+                    if image.shape != (320, 480) or image.min() == image.max():
+                        raise RuntimeError("Invalid 480x320 framebuffer")
+                    if "MP UI offline connection check" not in log.read_text(encoding="utf-8"):
+                        raise RuntimeError("KlipperScreen startup incomplete")
+                    print("Xvfb, XTEST, KlipperScreen, RGB565 framebuffer OK", flush=True)
+                    return
+                spawn("Mirror", [sys.executable, "-u", str(ASSETS / "lerdge_mirror.py"),
+                                 "-d", DISPLAY, "-x", str(frame), "-s", str(SOCKET)])
+        else:
+            first_visible = None
+            if "Mirror" in children:
+                terminate(children.pop("Mirror"))
+            if now - missing_since > 25:
+                raise RuntimeError("No visible KlipperScreen window")
+        time.sleep(0.5)
+
+
+def main():
+    if os.geteuid() == 0:
+        raise RuntimeError("Run as the unprivileged app user")
+    if sys.argv[1:] not in ([], ["--self-test"]):
+        raise SystemExit("usage: start-screen [--self-test]")
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    os.umask(0o077)
+    os.nice(5)
+    with tempfile.TemporaryDirectory(prefix="mp-screen-", dir="/tmp") as directory:
+        children = {}
+        try:
+            monitor(Path(directory), children, "--self-test" in sys.argv)
+        finally:
+            for proc in reversed(list(children.values())):
+                terminate(proc)
+
+
+if __name__ == "__main__":
+    main()

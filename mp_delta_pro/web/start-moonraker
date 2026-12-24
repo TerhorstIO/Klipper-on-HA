@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+umask 077
+cd /opt/moonraker
+case "${MP_MODE:-}" in
+    test) conf=/opt/mp/moonraker-test.conf ;;
+    druck)
+        conf=/config/moonraker.conf
+        if [ ! -e "$conf" ]; then
+            install -m 0600 /opt/mp/moonraker.conf "$conf"
+        fi
+        ;;
+    *) echo "Moonraker: unknown or missing MP_MODE" >&2; exit 64 ;;
+esac
+exec /opt/moonraker-env/bin/python -m moonraker \
+    -d /data/printer_data -c "$conf" \
+    -l /data/printer_data/logs/moonraker.log \
+    -u /data/printer_data/comms/moonraker.sock

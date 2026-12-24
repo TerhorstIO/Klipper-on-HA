@@ -1,0 +1,113 @@
+--- a/scripts/lerdge_mirror.py
++++ b/scripts/lerdge_mirror.py
+@@ -25,6 +25,11 @@
+ PENDING_LIMIT = 1500
+ POLL_TIME = 0.10
+ PRINTING_POLL_TIME = 0.50
++# Briefly coalesce hover and click paints on short taps. XTest syncs with
++# Xvfb, but GTK paints asynchronously and sometimes misses the first frame.
++HOVER_GRACE = 0.120
++PAINT_DELAY = 0.040
++RECHECK_DELAY = 0.075
+ KEEPALIVE_TIME = 5.
+ # While printing, the display may use this share of a UART link to the MCU
+ PRINT_LINK_SHARE = 0.20
+@@ -159,11 +164,14 @@
+ 
+ def dirty_rects(cur, prev):
+     h, w = cur.shape
+-    th, tw = h // TILE, w // TILE
+-    if prev is None:
++    if prev is None or prev.shape != cur.shape:
+         return [(0, 0, w, h)]
+-    diff = (cur[:th*TILE, :tw*TILE] != prev[:th*TILE, :tw*TILE])
+-    tiles = diff.reshape(th, TILE, tw, TILE).any(axis=(1, 3))
++    diff = cur != prev
++    mask = diff
++    if h % TILE or w % TILE:
++        mask = np.pad(diff, ((0, -h % TILE), (0, -w % TILE)))
++    th, tw = (n // TILE for n in mask.shape)
++    tiles = mask.reshape(th, TILE, tw, TILE).any(axis=(1, 3))
+     spans = []
+     for ty in range(th):
+         row = tiles[ty]
+@@ -185,8 +193,18 @@
+                 break
+         else:
+             merged.append(sp)
+-    return [(x0 * TILE, y0 * TILE, (x1 - x0) * TILE, (y1 - y0) * TILE)
+-            for x0, x1, y0, y1 in merged]
++    # Trim unchanged margins in pixel coordinates. XWD row padding has
++    # already been stripped. RLE windows accept any number of RGB565 pixels.
++    rects = []
++    for x0, x1, y0, y1 in merged:
++        x, y = x0 * TILE, y0 * TILE
++        block = diff[y:y1 * TILE, x:x1 * TILE]
++        rows = np.flatnonzero(block.any(axis=1))
++        cols = np.flatnonzero(block.any(axis=0))
++        rects.append((x + int(cols[0]), y + int(rows[0]),
++                      int(cols[-1] - cols[0]) + 1,
++                      int(rows[-1] - rows[0]) + 1))
++    return rects
+ 
+ def rle_tokens(pixels):
+     # pixels: 1-d uint16 array; returns list of encoded tokens (bytes)
+@@ -348,9 +366,39 @@
+         self.link_rate = None
+         self.link_free = 0.
+         self.injector = None
++        self.frame_ready = threading.Condition()
++        self.hover_until = self.paint_at = self.recheck_at = 0.
+     def touch(self, params):
+         if self.injector is not None:
++            action = params.get('action')
++            if action == 'down':
++                with self.frame_ready:
++                    self.hover_until = time.monotonic() + HOVER_GRACE
+             self.injector.handle(params)
++            if action in ('up', 'key'):
++                with self.frame_ready:
++                    self.hover_until = 0.
++                    self.paint_at = time.monotonic() + PAINT_DELAY
++                    self.frame_ready.notify()
++    def wait_frame(self):
++        # Only the framebuffer reader sleeps. The socket thread delivers all
++        # touch events immediately, including while a frame is in flight.
++        # Persist the wakeup until consumed, coalescing only redraws.
++        poll = PRINTING_POLL_TIME if self.printing else POLL_TIME
++        deadline = time.monotonic() + poll
++        with self.frame_ready:
++            due = min(deadline, self.recheck_at or deadline)
++            self.recheck_at = 0.
++            while True:
++                paint = max(self.hover_until, self.paint_at or due)
++                # Held fingers or repeated taps must not starve the display.
++                delay = min(paint, deadline + HOVER_GRACE) - time.monotonic()
++                if delay <= 0.:
++                    if self.paint_at:
++                        self.recheck_at = self.paint_at + RECHECK_DELAY
++                        self.paint_at = 0.
++                    return
++                self.frame_ready.wait(delay)
+     def send_rects(self, client, frame, rects, full):
+         batch = []
+         size = 0
+@@ -407,8 +455,7 @@
+                     res = self.draw(client, [])
+                     last_keepalive = time.time()
+                     need_full = res.get('need_full', False)
+-                time.sleep(PRINTING_POLL_TIME if self.printing
+-                           else POLL_TIME)
++                self.wait_frame()
+                 continue
+             prev_raw = raw
+             frame = fb.to_rgb565(raw)
+@@ -426,7 +473,7 @@
+                     last_keepalive = time.time()
+             self.prev = frame
+             need_full = res.get('need_full', False)
+-            time.sleep(PRINTING_POLL_TIME if self.printing else POLL_TIME)
++            self.wait_frame()
+     def run(self):
+         while True:
+             client = None

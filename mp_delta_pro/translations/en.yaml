@@ -1,0 +1,13 @@
+configuration:
+  mqtt_status:
+    name: Print status for Home Assistant
+    description: "In print mode, publish 13 sensors including the file name via the internal MQTT broker. No control commands."
+  mode:
+    name: Mode
+    description: "diagnose lists USB ports only. test uses a communications-only configuration. druck enables the complete machine profile with motion and heaters."
+  usb_port:
+    name: Confirmed printer port
+    description: "Enter the physical port code for socket 1-2 after verifying it by unplugging the printer adapter. off blocks access. Do not enter a by-id path."
+  screen:
+    name: Mirror KlipperScreen to the original display
+    description: "Use the graphical touchscreen interface in druck mode. Otherwise the basic Klipper menu remains available in that mode."

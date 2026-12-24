@@ -1,0 +1,126 @@
+{
+  "views": [
+    {
+      "title": "MP Delta Pro",
+      "path": "status",
+      "type": "sections",
+      "max_columns": 2,
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "markdown",
+              "content": "{% set state = states('sensor.mp_delta_pro_status') -%}\n{% set icons = {'Druckt': 'mdi:printer-3d-nozzle', 'Pause': 'mdi:pause-circle-outline', 'Messung': 'mdi:axis-arrow', 'Bereit': 'mdi:check-circle-outline', 'Ausgeschaltet': 'mdi:power', 'Störung': 'mdi:alert-outline', 'Fertig': 'mdi:check-all'} -%}\n{% set offline = state in ['unavailable','unknown',''] -%}\n## <ha-icon icon=\"{{ icons.get(state, 'mdi:lan-disconnect' if offline else 'mdi:printer-3d') }}\"></ha-icon> {{ 'Keine Verbindung' if offline else state | e }}\n\n{% if state in ['Druckt','Pause'] -%}\n{% set file = states('sensor.mp_delta_pro_datei') -%}\n{{ 'Dateiname nicht verfügbar' if file in ['unavailable','unknown','','-','—'] else '<code>' ~ (file | replace('\\n',' ') | replace('`','ʼ') | e) ~ '</code>' }}\n{% elif state == 'Messung' -%}\nDruckbett wird vermessen.\n{% elif state == 'Störung' -%}\nFehlermeldung in Mainsail prüfen.\n{% elif offline -%}\nAktueller Druckstatus unbekannt.\n{% elif state in ['Bereit','Fertig','Ausgeschaltet','Abgebrochen'] -%}\nKein aktiver Druckauftrag.\n{% endif %}",
+              "grid_options": {
+                "columns": 12,
+                "rows": "auto"
+              }
+            },
+            {
+              "type": "gauge",
+              "entity": "sensor.mp_delta_pro_fortschritt",
+              "name": "Druckfortschritt",
+              "min": 0,
+              "max": 100,
+              "unit": "%",
+              "visibility": [
+                {
+                  "condition": "state",
+                  "entity": "sensor.mp_delta_pro_status",
+                  "state": [
+                    "Druckt",
+                    "Pause"
+                  ]
+                },
+                {
+                  "condition": "state",
+                  "entity": "sensor.mp_delta_pro_fortschritt",
+                  "state_not": [
+                    "unknown",
+                    "unavailable"
+                  ]
+                }
+              ],
+              "grid_options": {
+                "columns": 12,
+                "rows": 3
+              }
+            },
+            {
+              "type": "markdown",
+              "content": "{% macro duration(k) -%}\n{% set t = states(k) -%}\n{% if is_number(t) and t | float >= 0 -%}\n{% set mins = t | float | round(0) | int -%}\n{{ (mins // 60) ~ ' h ' if mins >= 60 else '' }}{{ mins % 60 }} min\n{%- else -%}—{%- endif %}\n{%- endmacro -%}\n{% set layer = states('sensor.mp_delta_pro_schicht') -%}\n{% set total = states('sensor.mp_delta_pro_schichten') -%}\n{% set z = states('sensor.mp_delta_pro_z') -%}\n{% set used = states('sensor.mp_delta_pro_filament') -%}\n| Druckauftrag | |\n|:---|---:|\n| Restzeit | **{{ duration('sensor.mp_delta_pro_restzeit') }}** |\n| Laufzeit | {{ duration('sensor.mp_delta_pro_druckzeit') }} |\n| Schicht | {{ layer | int if is_number(layer) else '—' }}{{ ' / ' ~ (total | int) if is_number(total) and total | float > 0 else '' }} |\n| Z-Höhe | {{ ('%.2f' | format(z | float) | replace('.',',')) ~ ' mm' if is_number(z) else '—' }} |\n| Filament | {{ ('%.2f' | format(used | float) | replace('.',',')) ~ ' m' if is_number(used) else '—' }} |",
+              "visibility": [
+                {
+                  "condition": "state",
+                  "entity": "sensor.mp_delta_pro_status",
+                  "state": [
+                    "Druckt",
+                    "Pause"
+                  ]
+                }
+              ],
+              "grid_options": {
+                "columns": 12,
+                "rows": "auto"
+              }
+            },
+            {
+              "type": "button",
+              "name": "Mainsail öffnen",
+              "icon": "mdi:open-in-new",
+              "show_state": false,
+              "icon_height": "26px",
+              "tap_action": {
+                "action": "navigate",
+                "navigation_path": "/app/APP_SLUG"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
+              },
+              "grid_options": {
+                "columns": 12,
+                "rows": 2
+              }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "markdown",
+              "content": "{% set online = states('sensor.mp_delta_pro_status') not in ['Ausgeschaltet','unavailable','unknown',''] -%}\n{% macro deg(id) -%}\n{% set v = states(id) -%}\n{{ ('%.1f' | format(v | float) | replace('.',',')) ~ ' °C' if online and is_number(v) else '—' }}\n{%- endmacro -%}\n| Temperatur | Ist | Soll |\n|:---|---:|---:|\n| Düse | **{{ deg('sensor.mp_delta_pro_duese') }}** | {{ deg('sensor.mp_delta_pro_duese_soll') }} |\n| Heizbett | **{{ deg('sensor.mp_delta_pro_bett') }}** | {{ deg('sensor.mp_delta_pro_bett_soll') }} |",
+              "grid_options": {
+                "columns": 12,
+                "rows": "auto"
+              }
+            },
+            {
+              "type": "history-graph",
+              "title": "Letzte Stunde",
+              "hours_to_show": 1,
+              "entities": [
+                {
+                  "entity": "sensor.mp_delta_pro_duese",
+                  "name": "Düse"
+                },
+                {
+                  "entity": "sensor.mp_delta_pro_bett",
+                  "name": "Heizbett"
+                }
+              ],
+              "grid_options": {
+                "columns": 12,
+                "rows": "auto"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

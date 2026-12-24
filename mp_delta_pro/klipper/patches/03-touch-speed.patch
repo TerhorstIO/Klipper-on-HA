@@ -1,0 +1,33 @@
+--- a/klippy/extras/display/lerdge_tft.py
++++ b/klippy/extras/display/lerdge_tft.py
+@@ -23,6 +23,7 @@
+ # Touch polling
+ TOUCH_ACTIVE_POLL = 0.030
+ TOUCH_IDLE_POLL = 0.100
++TOUCH_MIRROR_IDLE_POLL = 0.050
+ TOUCH_SAMPLES = 5
+ TOUCH_RELEASE_COUNT = 2
+ # Button timing
+@@ -731,6 +732,10 @@
+         if is_shutdown:
+             return eventtime + TOUCH_SHUTDOWN_POLL
+         if self.int_pin is None:
++            # Lerdge-X lacks a touch IRQ. Keep the original poll rate for
++            # prints, paused jobs, calibration and the built-in menu.
++            if self.mirror_active and not self._is_printing():
++                return eventtime + TOUCH_MIRROR_IDLE_POLL
+             return eventtime + TOUCH_IDLE_POLL
+         if self.int_state:
+             return eventtime + TOUCH_ACTIVE_POLL
+@@ -911,7 +916,10 @@
+         baud = self.mcu.get_constants().get('SERIAL_BAUD')
+         if not baud:
+             return None
+-        return int(baud) // 10
++        # The Lerdge boot fallback keeps SERIAL_BAUD at the primary rate.
++        # Cap our display budget to the UART that actually connected.
++        port_rate = getattr(self.mcu._serial.serial_dev, 'baudrate', None)
++        return min(int(baud), int(port_rate or baud)) // 10
+     def _pending_bytes(self):
+         stats = self.mcu._serial.stats(self.reactor.monotonic())
+         total = 0

@@ -1,0 +1,13 @@
+configuration:
+  mqtt_status:
+    name: Druckstatus für Home Assistant
+    description: "Im Druckmodus 13 Sensoren samt Dateiname am internen MQTT-Broker anmelden. Keine Steuerbefehle."
+  mode:
+    name: Betriebsart
+    description: "diagnose zeigt USB-Ports an. test prüft nur die Kommunikation. druck lädt das vollständige Profil mit Motoren und Heizungen."
+  usb_port:
+    name: Bestätigter Druckeranschluss
+    description: "Den Portcode für Buchse 1-2 aus der Diagnose nach dem Abziehvergleich eintragen. off sperrt die Verbindung. Keine by-id-Adresse eintragen."
+  screen:
+    name: KlipperScreen auf dem Originaldisplay
+    description: "Im Druckmodus die grafische Bedienung statt des einfachen Klipper-Menüs starten. Keine Auswirkung auf Diagnose oder Test."

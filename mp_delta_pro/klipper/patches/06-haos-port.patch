@@ -1,0 +1,47 @@
+--- a/klippy/mcu.py
++++ b/klippy/mcu.py
+@@ -783,6 +783,9 @@
+         self._printer = printer = config.get_printer()
+         self._reactor = printer.get_reactor()
+         self._name = name = mcu.get_name()
++        # MP Delta Pro HAOS: no alternate ports, extra MCUs or reset devices.
++        import mp_uart
++        mp_uart.check_config(config)
+         # Serial port
+         self._serial = serialhdl.SerialReader(self._reactor, mcu_name=name)
+         self._baud = 0
+--- a/klippy/serialhdl.py
++++ b/klippy/serialhdl.py
+@@ -198,6 +198,9 @@
+         while 1:
+             if self.reactor.monotonic() > start_time + 90.:
+                 self._error("Unable to connect")
++            # Recheck on every attempt, including Klipper restarts.
++            import mp_uart
++            mp_uart.verify_port(serialport, baud)
+             try:
+                 serial_dev = serial.Serial(baudrate=baud, timeout=0,
+                                            exclusive=True)
+@@ -209,9 +212,19 @@
+                              self.warn_prefix, e)
+                 self.reactor.pause(self.reactor.monotonic() + 5.)
+                 continue
+-            stk500v2_leave(serial_dev, self.reactor)
+-            ret = self._start_session(serial_dev)
+-            if ret:
++            try:
++                # The Lerdge-X uses an STM32. Skip AVR bootloader writes.
++                util.clear_hupcl(serial_dev.fileno())
++                mp_uart.verify_port(serialport, baud, serial_dev.fileno())
++            except Exception:
++                serial_dev.close()
++                raise
++            if self._start_session(serial_dev):
++                try:
++                    mp_uart.check_firmware(self.msgparser)
++                except Exception:
++                    self.disconnect()
++                    raise
+                 break
+     def connect_file(self, debugoutput, dictionary, pace=False):
+         self.serial_dev = debugoutput

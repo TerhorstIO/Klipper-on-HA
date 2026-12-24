@@ -1,0 +1,17 @@
+--- a/klippy/serialhdl.py
++++ b/klippy/serialhdl.py
+@@ -109,6 +109,14 @@
+             wire_freq = msgparser.get_constant_float('CANBUS_FREQUENCY', None)
+         else:
+             wire_freq = msgparser.get_constant_float('SERIAL_BAUD', None)
++            # Lerdge boot fallback does not alter the firmware dictionary.
++            # Only match a real UART at the firmware's advertised fallback.
++            uart_rate = getattr(serial_dev, 'baudrate', None)
++            if (wire_freq == 1500000 and uart_rate == 250000
++                    and 'CONFIG_SERIAL_BAUD_FALLBACK=250000' in
++                    (msgparser.get_kconfig() or '').splitlines()):
++                logging.info("Lerdge UART fallback active at 250000 baud")
++                wire_freq = uart_rate
+         if wire_freq is not None:
+             self.ffi_lib.serialqueue_set_wire_frequency(self.serialqueue,
+                                                         wire_freq)

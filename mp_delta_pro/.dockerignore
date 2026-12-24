@@ -1,0 +1,7 @@
+**/__pycache__/
+**/*.pyc
+.git
+*.zip
+*.gcode
+**/*.log
+**/.DS_Store

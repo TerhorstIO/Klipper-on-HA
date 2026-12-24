@@ -1,0 +1,11 @@
+--- a/klippy/extras/display/lerdge_tft.py
++++ b/klippy/extras/display/lerdge_tft.py
+@@ -413,7 +413,7 @@
+             self.touch_read_cmd = self.mcu.lookup_query_command(
+                 "tft_touch_read oid=%c",
+                 "tft_touch_result oid=%c z=%hu x=%hu y=%hu",
+-                oid=self.touch_oid, cq=tcq)
++                oid=self.touch_oid, cq=tcq, is_async=True)
+     def _compute_layout(self):
+         w, h = self.width, self.height
+         self.scale = scale = 3 if w >= 480 and h >= 300 else 2

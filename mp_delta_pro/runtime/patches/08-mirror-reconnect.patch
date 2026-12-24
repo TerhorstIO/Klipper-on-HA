@@ -1,0 +1,235 @@
+--- a/screen/lerdge_mirror.py
++++ b/screen/lerdge_mirror.py
+@@ -31,6 +31,9 @@
+ PAINT_DELAY = 0.040
+ RECHECK_DELAY = 0.075
+ KEEPALIVE_TIME = 5.
++SOCKET_TIMEOUT = 5.
++DRAIN_TIMEOUT = 10.
++DISPLAY_TIMEOUT = 3.
+ # While printing, the display may use this share of a UART link to the MCU
+ PRINT_LINK_SHARE = 0.20
+ MAX_THROTTLE_WAIT = 10.
+@@ -38,6 +41,11 @@
+ ######################################################################
+ # Klipper API socket client
+ ######################################################################
++
++class KlippyError(IOError):
++    def __init__(self, method, error):
++        self.message = error.get('message')
++        super().__init__("%s: %s" % (method, error))
+ 
+ class KlippyClient:
+     def __init__(self, path, touch_cb):
+@@ -50,32 +58,45 @@
+         self.reader = None
+     def connect(self):
+         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+-        sock.connect(self.path)
++        try:
++            # Bound connect and sendall as well as waiting for the reply.
++            sock.settimeout(SOCKET_TIMEOUT)
++            sock.connect(self.path)
++        except OSError:
++            sock.close()
++            raise
+         self.sock = sock
+-        self.pending = {}
+-        self.reader = threading.Thread(target=self._read_loop, daemon=True)
++        self.reader = threading.Thread(target=self._read_loop, args=(sock,),
++                                       daemon=True)
+         self.reader.start()
+     def close(self):
+-        if self.sock is not None:
+-            try:
+-                self.sock.close()
+-            except OSError:
+-                pass
+-        self.sock = None
+         with self.lock:
++            sock, self.sock = self.sock, None
+             for ev in self.pending.values():
+                 ev['error'] = {'message': 'disconnected'}
+                 ev['event'].set()
+-            self.pending = {}
+-    def _read_loop(self):
+-        sock = self.sock
++            self.pending.clear()
++        if sock is not None:
++            # Wake the reader even if another thread is blocked in recv.
++            try:
++                sock.shutdown(socket.SHUT_RDWR)
++            except OSError:
++                pass
++            try:
++                sock.close()
++            except OSError:
++                pass
++    def _read_loop(self, sock):
+         buf = b""
+-        while True:
++        while self.sock is sock:
+             try:
+                 data = sock.recv(65536)
++            except socket.timeout:
++                # A static image or print throttling can leave the link idle.
++                continue
+             except OSError:
+-                data = b""
+-            if not data:
++                break
++            if not data or self.sock is not sock:
+                 break
+             buf += data
+             while b"\x03" in buf:
+@@ -101,22 +122,25 @@
+             ev['error'] = obj.get('error')
+             ev['event'].set()
+     def request(self, method, params, timeout=10.):
+-        if self.sock is None:
+-            raise IOError("not connected")
+         ev = {'event': threading.Event(), 'result': None, 'error': None}
+         with self.lock:
++            sock = self.sock
++            if sock is None:
++                raise IOError("not connected")
+             self.next_id += 1
+             req_id = self.next_id
+             self.pending[req_id] = ev
+-        data = json.dumps({'id': req_id, 'method': method,
+-                           'params': params}).encode() + b"\x03"
+-        self.sock.sendall(data)
+-        if not ev['event'].wait(timeout):
++        try:
++            data = json.dumps({'id': req_id, 'method': method,
++                               'params': params}).encode() + b"\x03"
++            sock.sendall(data)
++            if not ev['event'].wait(timeout):
++                raise IOError("timeout waiting for %s" % (method,))
++        finally:
+             with self.lock:
+                 self.pending.pop(req_id, None)
+-            raise IOError("timeout waiting for %s" % (method,))
+         if ev['error'] is not None:
+-            raise IOError("%s: %s" % (method, ev['error']))
++            raise KlippyError(method, ev['error'])
+         return ev['result']
+ 
+ ######################################################################
+@@ -425,35 +449,65 @@
+         if not size or not self.printing or not self.link_rate:
+             return
+         budget = self.link_rate * self.args.print_share
+-        now = time.time()
++        now = time.monotonic()
+         wait = self.link_free - now
+         if wait > 0:
+             time.sleep(min(wait, MAX_THROTTLE_WAIT))
+-            now = time.time()
++            now = time.monotonic()
+         self.link_free = max(now, self.link_free) + size / budget
+     def draw(self, client, rects, size=0):
+         self.throttle(size)
+         res = client.request("lerdge_tft/draw", {'rects': rects})
++        # Klippy may still answer while the unpowered MCU no longer drains
++        # the serial queue. Stop submitting work to this connection.
++        deadline = time.monotonic() + DRAIN_TIMEOUT
++        while res.get('pending_bytes', 0) > PENDING_LIMIT:
++            if time.monotonic() >= deadline:
++                raise IOError("timeout draining TFT serial queue")
++            time.sleep(0.02)
++            res = client.request("lerdge_tft/draw", {'rects': []})
+         self.printing = res.get('printing', False)
+         self.link_rate = res.get('link_rate')
+-        # Simple flow control - wait for the serial queue to drain
+-        while res.get('pending_bytes', 0) > PENDING_LIMIT:
+-            time.sleep(0.02)
+-            res = client.request("lerdge_tft/draw", {'rects': []})
+         return res
++    def wait_display(self, client):
++        # The endpoints exist before the MCU command dictionary is loaded.
++        # Keep a working display available for real shutdown messages.
++        while True:
++            info = client.request("info", {})
++            if info['state'] == 'ready' or (
++                    info['state'] == 'shutdown' and not
++                    info.get('state_message', '').startswith('Lost communication with MCU')):
++                break
++            time.sleep(1.)
++        # The display reset runs asynchronously after klippy:ready.
++        deadline = time.monotonic() + DISPLAY_TIMEOUT
++        while True:
++            try:
++                return self.draw(client, [])
++            except KlippyError as e:
++                if e.message != "Display not ready" or time.monotonic() >= deadline:
++                    raise
++                time.sleep(.2)
+     def run_once(self, client, fb):
+-        res = client.request("lerdge_tft/draw", {'rects': []})
+         self.prev = None
+-        last_keepalive = time.time()
++        self.printing = False
++        self.link_rate = None
++        self.link_free = 0.
++        self.hover_until = self.paint_at = self.recheck_at = 0.
++        res = self.wait_display(client)
++        client.request("lerdge_tft/subscribe_touch", {
++            'response_template': {'method': 'lerdge_touch'}})
++        logging.info("Connected, mirroring %dx%d", fb.width, fb.height)
++        last_keepalive = time.monotonic()
+         need_full = True
+         prev_raw = None
+-        while True:
++        while client.sock is not None:
+             raw = fb.read_raw()
+             if raw == prev_raw and not need_full:
+                 # Nothing changed - only keep the mirror mode alive
+-                if time.time() - last_keepalive > KEEPALIVE_TIME:
++                if time.monotonic() - last_keepalive > KEEPALIVE_TIME:
+                     res = self.draw(client, [])
+-                    last_keepalive = time.time()
++                    last_keepalive = time.monotonic()
+                     need_full = res.get('need_full', False)
+                 self.wait_frame()
+                 continue
+@@ -462,15 +516,15 @@
+             if need_full:
+                 rects = [(0, 0, frame.shape[1], frame.shape[0])]
+                 res = self.send_rects(client, frame, rects, True)
+-                last_keepalive = time.time()
++                last_keepalive = time.monotonic()
+             else:
+                 rects = dirty_rects(frame, self.prev)
+                 if rects:
+                     res = self.send_rects(client, frame, rects, False)
+-                    last_keepalive = time.time()
+-                elif time.time() - last_keepalive > KEEPALIVE_TIME:
++                    last_keepalive = time.monotonic()
++                elif time.monotonic() - last_keepalive > KEEPALIVE_TIME:
+                     res = self.draw(client, [])
+-                    last_keepalive = time.time()
++                    last_keepalive = time.monotonic()
+             self.prev = frame
+             need_full = res.get('need_full', False)
+             self.wait_frame()
+@@ -483,17 +537,13 @@
+                 fb = XwdFrame(self.args.xwd)
+                 client = KlippyClient(self.args.socket, self.touch)
+                 client.connect()
+-                client.request("lerdge_tft/subscribe_touch", {
+-                    'response_template': {'method': 'lerdge_touch'}})
+-                logging.info("Connected, mirroring %dx%d",
+-                             fb.width, fb.height)
+                 self.run_once(client, fb)
+             except Exception as e:
+                 logging.info("Mirror error: %s", e)
+-                self.injector = None
+             finally:
+                 if client is not None:
+                     client.close()
++                self.injector = None
+             time.sleep(3.)
+ 
+ def main():
