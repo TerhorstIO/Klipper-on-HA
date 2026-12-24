@@ -34,6 +34,18 @@ Optional kannst du den internen Mosquitto-Broker und die MQTT-Integration mit Ge
 
 Für ein eigenes Dashboard kannst du [Dashboard.json](Dashboard.json) in den Rohkonfigurationseditor eines **neuen, leeren Dashboards** kopieren. JSON ist gültiges YAML. Ersetze `APP_SLUG` durch den Namen hinter `/app/` in der Adresse der installierten App, bei lokaler Installation also `local_mp_delta_pro`. Falls Home Assistant bereits gleichnamige Sensoren hat, gleiche die Entitäts-IDs mit deinem Gerät ab.
 
+### Optionaler Druckstart für Administratoren
+
+[Dashboard.json](Dashboard.json) bleibt eine reine Anzeige. Für die Dateiauswahl und einen manuellen Druckstart gibt es [Dashboard-Druckstart.json](Dashboard-Druckstart.json). Beide zeigen bei ausgeschalteten Heizungen `-` als Sollwert. Die Startkarte benötigt eine aktuelle HAOS-Version mit App-Ingress und ein angemeldetes Administratorkonto.
+
+1. Kopiere [klipper-on-ha-files.js](klipper-on-ha-files.js) in den Ordner `www` der Home-Assistant-Konfiguration. Der Ordner muss beim Start von Home Assistant vorhanden sein.
+2. Füge unter **Einstellungen → Dashboards → Ressourcen** die URL `/local/klipper-on-ha-files.js?v=947ffd4180ac` als JavaScript-Modul hinzu. Lade die Seite komplett neu.
+3. Ersetze in der zweiten Vorlage beide Vorkommen von `APP_SLUG` durch den Slug der installierten App. Kopiere die Vorlage in die Rohkonfiguration eines neuen Dashboards. Verwende keine persönlichen Zugangsdaten oder temporären Ingress-URLs.
+4. Lade in Mainsail ausschließlich selbst geprüfte, für deine Konfiguration geslicte G-Code-Dateien hoch. Die Karte liest die Dateiliste in der offenen Ansicht alle 15 Sekunden. STL- und 3MF-Modelle müssen zuerst geslicet werden.
+5. Prüfe am Gerät den Aufbau einschließlich abgenommenem Messsensor, das freie Druckbett und den Fahrweg. Wähle eine Datei, bestätige die Aufsicht und tippe auf **Druck starten**. Die Auswahl läuft nach 60 Sekunden ab. Es gibt keine Warteschlange und keinen automatischen Wiederholungsversuch.
+
+Die Karte verwendet den von Home Assistant für den angemeldeten Benutzer bereitgestellten App-Zugang und die [Druckauftrags-API von Moonraker](https://moonraker.readthedocs.io/en/latest/external_api/printer/#start-a-print-job). MQTT übermittelt weiterhin ausschließlich Statusdaten. Die Karte prüft vor dem Start unter anderem den Dateinamen, Änderungszeit, Größe, Leerlauf, Temperatur und Freigabe des Messmodus. Sie prüft weder den Inhalt der Datei noch die physische Montage. Ältere Dateien können eine manuell vorbereitete Startposition benötigen.
+
 ## Von einer lokalen Installation wechseln
 
 Home Assistant verwaltet die lokale App und die Version aus dem Repository als getrennte Installationen. Sichere vor dem Wechsel die Konfiguration und Druckdaten. Stoppe die lokale Instanz am kalten, ruhenden Drucker und deaktiviere ihren Autostart. Stelle sicher, dass immer nur ein Host auf die Druckerplatine zugreift. Überprüfe die neue Installation zuerst im Diagnosemodus.

@@ -93,7 +93,7 @@
           "cards": [
             {
               "type": "markdown",
-              "content": "{% set online = states('sensor.mp_delta_pro_status') not in ['Ausgeschaltet','unavailable','unknown',''] -%}\n{% macro deg(id) -%}\n{% set v = states(id) -%}\n{{ ('%.1f' | format(v | float) | replace('.',',')) ~ ' °C' if online and is_number(v) else '—' }}\n{%- endmacro -%}\n| Temperatur | Ist | Soll |\n|:---|---:|---:|\n| Düse | **{{ deg('sensor.mp_delta_pro_duese') }}** | {{ deg('sensor.mp_delta_pro_duese_soll') }} |\n| Heizbett | **{{ deg('sensor.mp_delta_pro_bett') }}** | {{ deg('sensor.mp_delta_pro_bett_soll') }} |",
+              "content": "{% set online = states('sensor.mp_delta_pro_status') not in ['Ausgeschaltet','unavailable','unknown',''] -%}\n{% macro deg(id, soll=false) -%}\n{% set v = states(id) -%}\n{{ ('%.1f' | format(v | float) | replace('.',',')) ~ ' °C' if online and is_number(v) and (not soll or v | float > 0) else ('-' if soll else '—') }}\n{%- endmacro -%}\n| Temperatur | Ist | Soll |\n|:---|---:|---:|\n| Düse | **{{ deg('sensor.mp_delta_pro_duese') }}** | {{ deg('sensor.mp_delta_pro_duese_soll', true) }} |\n| Heizbett | **{{ deg('sensor.mp_delta_pro_bett') }}** | {{ deg('sensor.mp_delta_pro_bett_soll', true) }} |",
               "grid_options": {
                 "columns": 12,
                 "rows": "auto"
