@@ -2,8 +2,11 @@
 # Build time only. Never open a serial device.
 set -euo pipefail
 cd /opt/mp/runtime
+test -r /usr/share/zoneinfo/Europe/Berlin
 patch --batch --forward --fuzz=0 -d /opt/klipper -p1 < patches/07-cold-reconnect.patch
 patch --batch --forward --fuzz=0 -d /opt/mp -p1 < patches/08-mirror-reconnect.patch
+patch --batch --forward --fuzz=0 -d /opt/klipper -p1 < patches/09-touch.patch
+patch --batch --forward --fuzz=0 -d /opt/mp -p1 < patches/10-paint.patch
 export PYTHONPATH=/opt/klipper/klippy:/opt/mp/runtime
 py=/opt/klippy-env/bin/python
 "$py" -B -P /build/klipper/check_host.py

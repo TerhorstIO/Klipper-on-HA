@@ -1,0 +1,40 @@
+--- a/screen/lerdge_mirror.py
++++ b/screen/lerdge_mirror.py
+@@ -29,4 +29,6 @@
+ # Xvfb, but GTK paints asynchronously and sometimes misses the first frame.
+ HOVER_GRACE = 0.120
++IDLE_PAINT_DELAY = 0.020
++IDLE_RECHECK_DELAY = 0.035
+ PAINT_DELAY = 0.040
+ RECHECK_DELAY = 0.075
+@@ -347,5 +349,5 @@
+             self.state = 'pending'
+             self.start = self.last = (x, y)
+-            self.start_time = time.time()
++            self.start_time = time.monotonic()
+             self._move(x, y)
+         elif action == 'move' and self.state is not None:
+@@ -356,5 +358,5 @@
+                     self.state = 'scroll'
+                     self.last = self.start
+-                elif time.time() - self.start_time > self.HOLD_TIME:
++                elif time.monotonic() - self.start_time > self.HOLD_TIME:
+                     self.state = 'pressed'
+                     self._button(1, True)
+@@ -403,5 +405,6 @@
+                 with self.frame_ready:
+                     self.hover_until = 0.
+-                    self.paint_at = time.monotonic() + PAINT_DELAY
++                    delay = PAINT_DELAY if self.printing else IDLE_PAINT_DELAY
++                    self.paint_at = time.monotonic() + delay
+                     self.frame_ready.notify()
+     def wait_frame(self):
+@@ -420,5 +423,7 @@
+                 if delay <= 0.:
+                     if self.paint_at:
+-                        self.recheck_at = self.paint_at + RECHECK_DELAY
++                        retry = (RECHECK_DELAY if self.printing
++                                 else IDLE_RECHECK_DELAY)
++                        self.recheck_at = self.paint_at + retry
+                         self.paint_at = 0.
+                     return

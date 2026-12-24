@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.1.5
+
+KlipperScreen und die übrigen App-Dienste übernehmen die Zeitzone von Home Assistant mit Sommer- und Winterzeit. Fehlt eine gültige Zone, verwendet die App UTC.
+
+Bei aktivem KlipperScreen fragt die App das Lerdge-X-Touchdisplay im Leerlauf alle 20 statt 50 ms ab und prüft das Bild nach einem Tipp früher. Bei Druck und Pause bleibt die bisherige Abfragerate erhalten. Ein Tipp auf das dunkle Display weckt es weiterhin nur auf.
+
 ## 0.1.4
 
 Die App liest die Option für MQTT zusammen mit den anderen Optionen beim Start. Der eingeschränkte Benutzer braucht keinen Zugriff auf die Supervisor-Datei `options.json`.

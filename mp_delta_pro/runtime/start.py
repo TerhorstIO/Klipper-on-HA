@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import threading
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import diagnose
 import mp_usb
@@ -56,15 +57,25 @@ def prepare():
         config_link.symlink_to(CFG, target_is_directory=True)
 
 
+def app_timezone(value):
+    # Supervisor sets TZ, but the base image's /etc/localtime may be UTC.
+    try:
+        return ZoneInfo(value).key
+    except (ValueError, TypeError, ZoneInfoNotFoundError, OSError):
+        return 'UTC'
+
+
 def drop(gid=None):
     os.setgroups([] if gid is None else [gid])
     os.setgid(GID)
     os.setuid(UID)
     os.umask(0o027)
+    tz = app_timezone(os.environ.get('TZ', 'UTC'))
     os.environ.clear()
-    os.environ.update(HOME=str(DATA), USER='mp', LOGNAME='mp', LANG='C.UTF-8',
+    os.environ.update(TZ=tz, HOME=str(DATA), USER='mp', LOGNAME='mp', LANG='C.UTF-8',
                       PATH='/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
                       PYTHONDONTWRITEBYTECODE='1', PYTHONUNBUFFERED='1')
+    time.tzset()
     os.chdir(BASE)
 
 

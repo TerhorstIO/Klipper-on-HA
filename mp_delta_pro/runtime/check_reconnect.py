@@ -190,5 +190,99 @@ class Reconnect(unittest.TestCase):
             procs['klippy'].poll.assert_not_called()
 
 
+class ClockTests(unittest.TestCase):
+    def test_timezone_fallback(self):
+        for value in (None, '', '/etc/localtime', '../UTC', 'Invalid/Place'):
+            self.assertEqual(start.app_timezone(value), 'UTC')
+
+    @unittest.skipUnless(hasattr(start.time, 'tzset'), 'Linux app environment')
+    def test_supervisor_timezone_survives_drop(self):
+        import os
+        import time
+        self.addCleanup(time.tzset)
+        self.enterContext(patch.dict(os.environ, {'TZ': 'Europe/Berlin',
+                                                'SUPERVISOR_TOKEN': 'test'}))
+        # Never change real process credentials or directories.
+        fake = self.enterContext(patch.object(start, 'os'))
+        fake.environ = os.environ
+        start.drop()
+        self.assertNotIn('SUPERVISOR_TOKEN', os.environ)
+        self.assertEqual(os.environ['TZ'], 'Europe/Berlin')
+        self.assertEqual(time.strftime('%z', time.localtime(1767225600)), '+0100')
+        self.assertEqual(time.strftime('%z', time.localtime(1782864000)), '+0200')
+
+
+class TouchTests(unittest.TestCase):
+    def setUp(self):
+        from extras.display.lerdge_tft import LerdgeTFT
+        self.t = t = LerdgeTFT.__new__(LerdgeTFT)
+        t.printer, t.reactor = Mock(), Mock()
+        t.printer.is_shutdown.return_value = False
+        self.ps, self.idle = Mock(), Mock()
+        t.printer.lookup_object.side_effect = {
+            'print_stats': self.ps, 'idle_timeout': self.idle}.get
+        self.ps.get_status.return_value = {'state': 'standby'}
+        self.idle.get_status.return_value = {'state': 'Ready'}
+        t.screen_ready = t.touch_enabled = t.mirror_active = True
+        t.backlight_on = True
+        t.touching = t.swallow_press = False
+        t.int_pin = None
+        t.touch_read_cmd = Mock()
+        t.touch_threshold = 300
+        t.mode = 'normal'
+        t._beep = Mock()
+        t._send_touch = Mock()
+        t._read_touch = Mock(return_value=(0, 0, 0))
+
+    def test_short_taps(self):
+        # Sweep every millisecond of a 50 ms window. No real I/O or sleeps.
+        for start_ms in range(1, 51):
+            t = self.t
+            t._send_touch.reset_mock()
+            when = 0.
+            for _ in range(9):
+                pressed = start_ms <= round(when * 1000) < start_ms + 30
+                t._read_touch.return_value = (400 if pressed else 0, 40, 50)
+                following = t._touch_poll(when)
+                self.assertAlmostEqual(following - when, .020)
+                when = following
+            events = [c.args[0] for c in t._send_touch.call_args_list]
+            self.assertIn(events, (['down', 'up'], ['down', 'move', 'up']))
+
+    def test_wake_only_and_debounce(self):
+        t = self.t
+        t.backlight_on = False
+        t._set_backlight = Mock()
+        t.backlight_timer = Mock()
+        for idx, z in enumerate([400, 0, 400, 0, 0]):
+            t._read_touch.return_value = (z, 40, 50)
+            t._touch_poll(.02 * idx)
+        t._set_backlight.assert_called_once_with(True)
+        t._send_touch.assert_not_called()
+        self.assertFalse(t.touching)
+
+    def test_normal_rates_when_busy(self):
+        t = self.t
+        for state in ('printing', 'paused'):
+            self.ps.get_status.return_value = {'state': state}
+            self.assertAlmostEqual(t._touch_poll(0.), .100)
+            t._read_touch.return_value = (400, 40, 50)
+            self.assertAlmostEqual(t._touch_poll(0.), .030)
+            t._read_touch.return_value = (0, 0, 0)
+            self.assertAlmostEqual(t._touch_poll(0.), .030)
+            self.assertAlmostEqual(t._touch_poll(0.), .100)
+        self.ps.get_status.return_value = {'state': 'standby'}
+        self.idle.get_status.return_value = {'state': 'Printing'}
+        self.assertAlmostEqual(t._touch_poll(0.), .100)
+        self.idle.get_status.return_value = {'state': 'Idle'}
+        self.assertAlmostEqual(t._touch_poll(0.), .020)
+        t.mode = 'calibrate'
+        self.assertAlmostEqual(t._touch_poll(0.), .100)
+        t.mode, t.mirror_active = 'normal', False
+        self.assertAlmostEqual(t._touch_poll(0.), .100)
+        t.printer.is_shutdown.return_value = True
+        self.assertAlmostEqual(t._touch_poll(0.), .050)
+
+
 if __name__ == '__main__':
     unittest.main()

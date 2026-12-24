@@ -1,0 +1,44 @@
+--- a/klippy/extras/display/lerdge_tft.py
++++ b/klippy/extras/display/lerdge_tft.py
+@@ -24,5 +24,5 @@
+ TOUCH_ACTIVE_POLL = 0.030
+ TOUCH_IDLE_POLL = 0.100
+-TOUCH_MIRROR_IDLE_POLL = 0.050
++TOUCH_MIRROR_IDLE_POLL = 0.020
+ TOUCH_SAMPLES = 5
+ TOUCH_RELEASE_COUNT = 2
+@@ -716,4 +716,13 @@
+             logging.exception("lerdge_tft: touch read failed")
+             return eventtime + 1.
++        # The Lerdge-X has no pen interrupt. Short taps can fall entirely
++        # between samples. Keep normal polling during motion and jobs.
++        fast = (not is_shutdown and self.int_pin is None and self.mirror_active
++                and self.mode == 'normal' and not self._is_printing())
++        if fast:
++            idle = self.printer.lookup_object('idle_timeout', None)
++            fast = (idle is not None and idle.get_status(eventtime)['state']
++                    in ('Idle', 'Ready'))
++        active_poll = TOUCH_MIRROR_IDLE_POLL if fast else TOUCH_ACTIVE_POLL
+         if pressure >= self.touch_threshold:
+             self.release_count = 0
+@@ -723,9 +732,9 @@
+             else:
+                 self._on_hold(rx, ry, eventtime)
+-            return eventtime + TOUCH_ACTIVE_POLL
++            return eventtime + active_poll
+         if self.touching:
+             self.release_count += 1
+             if self.release_count < TOUCH_RELEASE_COUNT:
+-                return eventtime + TOUCH_ACTIVE_POLL
++                return eventtime + active_poll
+             self.touching = False
+             self._on_release(eventtime)
+@@ -733,7 +742,5 @@
+             return eventtime + TOUCH_SHUTDOWN_POLL
+         if self.int_pin is None:
+-            # Lerdge-X lacks a touch IRQ. Keep the original poll rate for
+-            # prints, paused jobs, calibration and the built-in menu.
+-            if self.mirror_active and not self._is_printing():
++            if fast:
+                 return eventtime + TOUCH_MIRROR_IDLE_POLL
+             return eventtime + TOUCH_IDLE_POLL

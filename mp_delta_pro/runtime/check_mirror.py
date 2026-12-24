@@ -134,5 +134,33 @@ class ReconnectTests(unittest.TestCase):
         self.assertEqual(self.client.request.call_args, call('lerdge_tft/draw', {'rects': []}))
 
 
+class GestureTests(unittest.TestCase):
+    def test_release_click_and_scroll(self):
+        injector = m.TouchInjector.__new__(m.TouchInjector)
+        injector.state = None
+        injector._button, injector._move = Mock(), Mock()
+        for _ in range(2):
+            injector._handle({'action': 'down', 'x': 100, 'y': 80})
+            injector._handle({'action': 'up'})
+        self.assertEqual(injector._button.call_args_list,
+                         [call(1, True), call(1, False)] * 2)
+        injector._button.reset_mock()
+        injector._handle({'action': 'down', 'x': 100, 'y': 80})
+        injector._handle({'action': 'move', 'x': 100, 'y': 50})
+        injector._handle({'action': 'up'})
+        self.assertEqual(injector._button.call_args_list,
+                         [call(5, True), call(5, False)])
+
+    def test_idle_tap_redraw(self):
+        mirror = m.Mirror(SimpleNamespace(print_share=m.PRINT_LINK_SHARE))
+        mirror.injector = Mock()
+        with patch.object(m.time, 'monotonic', side_effect=[10., 10., 10., 10.02]):
+            mirror.touch({'action': 'down'})
+            mirror.touch({'action': 'up'})
+            self.assertAlmostEqual(mirror.paint_at, 10.020)
+            mirror.wait_frame()
+            self.assertAlmostEqual(mirror.recheck_at, 10.055)
+
+
 if __name__ == '__main__':
     unittest.main()
