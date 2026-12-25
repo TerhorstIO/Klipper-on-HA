@@ -1,5 +1,5 @@
 name: Klipper on HA
-version: "0.1.8"
+version: "0.1.9"
 slug: mp_delta_pro
 description: "Klipper, Moonraker und Mainsail für den Monoprice MP Delta Pro mit Lerdge-X und optionalem Touchdisplay."
 arch:

@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.1.9
+
+Home Assistant kann die Diagnose jetzt sauber stoppen. Das gilt auch, wenn die App wegen eines nicht verfügbaren Druckeranschlusses die Diagnoseseite anzeigt. Bisher konnte der Supervisor einen regulären Stopp als Fehler mit Exitcode 143 melden.
+
 ## 0.1.8
 
 Das Home-Assistant-Dashboard zeigt beim Drucken die aktuelle Schicht und die Gesamtzahl an. Fehlen Klipper die Angaben, wertet die App die Schichtmarkierungen und die Leseposition in der Druckdatei aus. Auch bei einer Pause bleibt die Schicht sichtbar. Die Druckdatei bleibt unverändert.

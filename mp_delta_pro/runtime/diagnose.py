@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 from pathlib import Path
 import logging
+import signal
 import mp_usb
 
 TEMPLATE = Path(__file__).with_name('diagnose.html')
@@ -58,9 +59,24 @@ class Page(BaseHTTPRequestHandler):
 
 
 def serve(error=''):
-    server = ThreadingHTTPServer(('0.0.0.0', 8099), Page)
-    server.reason = error
-    logging.info('Diagnose über die HA-Seitenleiste. Kein serieller Anschluss geöffnet.')
-    for item in mp_usb.survey():
-        logging.info('%s  %s', item['name'], item.get('code', 'unbekannt'))
-    server.serve_forever()
+    # Diagnosis and every fallback run before the service manager takes over.
+    # shutdown() would deadlock in the thread serving requests.
+    stopping = False
+
+    def stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        with ThreadingHTTPServer(('0.0.0.0', 8099), Page) as server:
+            server.reason = error
+            server.timeout = 0.25
+            logging.info('Diagnose über die HA-Seitenleiste. Kein serieller Anschluss geöffnet.')
+            for item in mp_usb.survey():
+                logging.info('%s  %s', item['name'], item.get('code', 'unbekannt'))
+            while not stopping:
+                server.handle_request()
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)

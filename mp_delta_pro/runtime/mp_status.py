@@ -11,7 +11,7 @@ import sys
 import time
 from urllib.request import build_opener, ProxyHandler, Request
 
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 ID = "mp_delta_pro"
 BASE = "klipper_on_ha/" + ID
 LOG = logging.getLogger("MP.Status")

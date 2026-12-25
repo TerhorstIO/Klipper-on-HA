@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import sys
 from tempfile import TemporaryDirectory
@@ -275,6 +276,27 @@ class UsbTest(unittest.TestCase):
                 calls.prepare.assert_not_called()
                 calls.permission.assert_not_called()
                 calls.run.assert_not_called()
+                self.assert_unbound()
+
+    def test_diagnosis_stops_and_closes_listener(self):
+        for sig, reason in [(signal.SIGTERM, ''), (signal.SIGINT, 'Adapter fehlt')]:
+            with self.subTest(sig=sig), patch.object(diagnose, 'ThreadingHTTPServer') as factory:
+                prev = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+                server = factory.return_value.__enter__.return_value
+
+                def stop():
+                    self.assertLessEqual(server.timeout, 1)
+                    self.assertEqual(server.reason, reason)
+                    handler = signal.getsignal(sig)
+                    self.assertIsNot(handler, prev[sig])
+                    handler(sig, None)
+
+                server.handle_request.side_effect = stop
+                self.assertIsNone(diagnose.serve(reason))
+                server.handle_request.assert_called_once_with()
+                factory.return_value.__exit__.assert_called_once()
+                for s in prev:
+                    self.assertIs(signal.getsignal(s), prev[s])
                 self.assert_unbound()
 
     def test_confirmed_port_without_permission_shows_diagnosis(self):
