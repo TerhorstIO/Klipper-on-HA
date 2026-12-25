@@ -70,9 +70,13 @@ Während eines Drucks weder die App noch den HAOS-Rechner neu starten oder aktua
 
 Aktiviere nach der Inbetriebnahme in der App **Beim Start ausführen**, wenn die App mit HAOS starten soll. Der CH340 muss dabei eingesteckt bleiben. Wenn nur der Drucker ausgeschaltet ist, versucht Klipper zuerst rund 90 Sekunden lang, die Platine zu erreichen. Anschließend wartet die App passiv auf ein gültiges Starttelegramm. Die Oberfläche kann in dieser Zeit „Unable to connect“ anzeigen. Das Einschalten des Druckers löst die erneute Anmeldung aus.
 
-Vor dem normalen Ausschalten müssen die Heizungen aus, Bett und Düse unter 40 °C und die Motoren aus sein. Die Automatik verlangt mindestens 30 Sekunden bestätigten Leerlauf. Nach einem Druck kann es bis zum Motor-Timeout länger dauern. Die Freigabe ist über `mp_kaltstart.cold_idle` sichtbar. Die App startet bei einem passenden Verbindungsverlust nur die Host-Verbindung neu. Sie setzt keine Firmware zurück und setzt keinen Druck fort. Nach der Wiederverbindung fehlen die Referenzpositionen.
+Vor dem normalen Ausschalten müssen die Heizungen aus, Bett und Düse unter 40 °C und die Motoren aus sein. Nach 30 Sekunden bestätigtem kalten Leerlauf zeigt `mp_kaltstart.cold_idle` die Freigabe zur bisherigen Wiederverbindung an.
 
-Bei Not-Aus, Sensorfehlern, Druckabbruch oder geänderter USB-Zuordnung bleibt eine manuelle Prüfung nötig. Bei neu eingestecktem USB-Adapter prüfe zuerst Buchse und Revision und starte erst dann die App im kalten Leerlauf neu. KlipperScreen wartet auf die Bereitschaft des TFT. Ein neu gestarteter Anzeigedienst fordert ein Vollbild an und meldet Touch erneut an.
+Wurde die Versorgung früher unterbrochen, kann die App nach einem Abbruch, nach Druckende oder im Leerlauf auch während des Abkühlens wieder verbinden. Dazu müssen vor der Trennung beide Heizungen aus gewesen sein und die Platine muss frisch gestartet sein. Eine bereits konfigurierte Platine wird in diesem Fall abgewiesen. Die App prüft USB-Zuordnung, Firmware und Konfiguration. Sie lädt nur die Host-Verbindung neu. Sie setzt keine Firmware zurück und startet weder Druck noch Referenzfahrt. Die Referenzpositionen müssen neu bestimmt werden.
+
+Bei einem aktiven oder pausierten Auftrag, Not-Aus, Sensorfehlern oder geänderter USB-Zuordnung bleibt eine manuelle Prüfung nötig. Ist die Platine beim Verbinden bereits gesperrt, wartet die App auf ein neues Startsignal. Kläre zuerst die Ursache. Bei neu eingestecktem USB-Adapter prüfe zuerst Buchse und Revision und starte erst dann die App im kalten Leerlauf neu. KlipperScreen wartet auf die Bereitschaft des TFT. Ein neu gestarteter Anzeigedienst fordert ein Vollbild an und meldet Touch erneut an.
+
+Bei einer Differenz über 0,5 mm zwischen Stopp- und Schaltposition an einem Turm bricht G28 vor der weiteren Bewegung ab. Die Motoren können dabei freigegeben werden und der Kopf kann absinken. Keine Wiederholung ohne vorherige Prüfung der Mechanik und der Schalter.
 
 ## Druckdaten in Home Assistant
 
@@ -82,7 +86,7 @@ Bei Not-Aus, Sensorfehlern, Druckabbruch oder geänderter USB-Zuordnung bleibt e
 
 Die App sendet alle fünf Sekunden Status, Dateiname ohne Verzeichnis, Fortschritt, geschätzte Restzeit, Druckzeit, Temperaturen samt Sollwerten, Schicht, Schichtanzahl, Z-Position und Filamentverbrauch. Zugriffsberechtigte MQTT-Clients können diese Werte unter `klipper_on_ha/mp_delta_pro/` lesen. Home Assistant kann sie im Verlauf speichern. Der MQTT-Client abonniert keine Befehle. Die Messdaten werden ohne Retain versendet. Gerätebeschreibung und Verbindungsstatus bleiben auf dem Broker gespeichert.
 
-Die Restzeit schätzt die App nach einer Minute und mindestens zwei Prozent Fortschritt aus der bisherigen Druckzeit und dem gelesenen Dateianteil. Die Schichtanzeige erfordert entsprechende Angaben im G-Code. Ohne Referenzfahrt bleibt Z unbekannt. Die Sensoren ersetzen die Aufsicht am Drucker nicht.
+Die Restzeit schätzt die App nach einer Minute und mindestens zwei Prozent Fortschritt aus der bisherigen Druckzeit und dem gelesenen Dateianteil. Die Schichtanzeige übernimmt die Angaben von Klipper. Fehlen sie, ermittelt die App die Schicht aus der aktuellen Leseposition und den Markierungen der Druckdatei. Dadurch zählen auch separate Stützschichten. Die Anzeige kann der Düse um die bereits eingelesenen Bewegungen voraus sein. Die App erkennt LAYER_CHANGE, CHANGE_LAYER und nummerierte LAYER-Kommentare in lokalen Dateien bis 256 MiB mit höchstens 100.000 Schichten. Bei unbekannten Werten erscheint ein Strich. Ohne Referenzfahrt bleibt Z unbekannt. Die Sensoren ersetzen die Aufsicht am Drucker nicht.
 
 ## Sicherung und Rückkehr zum Pi
 
@@ -91,3 +95,9 @@ Erstelle vor Änderungen unter **Einstellungen → System → Backups** ein [Bac
 Die App legt beim ersten Start in `druck` fehlende Dateien wie `printer.cfg`, `lerdge_tft.cfg` und `moonraker.conf` im eigenen `/config` an. Druckdateien liegen im Container unter `/data/printer_data/gcodes`. Vorhandene Konfigurationen bleiben bei Updates erhalten.
 
 Für den Rückwechsel den Druck beenden und den Drucker abkühlen lassen. Stoppe die App, setze `mode` auf `diagnose` und `usb_port` auf `"off"`. Lass den Autostart aus. Schalte den Drucker aus, trenne die Stromversorgung und entferne den USB-Adapter vollständig. Schließe erst dann den stromlosen Pi nach dem Foto wieder an. Starte Drucker und Pi wie bisher und kontrolliere den Klipper-Status. Auf der Platine ist keine Änderung nötig.
+
+## Lokale Korrekturen der ersten Schicht
+
+Die optionale Datei `mp_first_layer.json` im Konfigurationsordner der App gehört zu genau einer Glasplatte und Messung. Ohne sie wird kein zusätzlicher Filter geladen. Die Datei enthält den Profilnamen, die Prüfsumme der gerundeten Messpunkte und getrennte Bereiche. Vier aufsteigende Grenzen pro Achse geben Anfang, volle Wirkung, Ende der vollen Wirkung und Auslauf in Millimetern an. Der Z-Wert je Bereich ist auf ±0,030 mm begrenzt. Positive Werte heben die Düse an. Korrekturen sind nur in Druckdateien mit dem vorgesehenen Profil aktiv. Neue Messwerte deaktivieren sie.
+
+Bei PrusaSlicer verwendet die App die erste mit LAYER_CHANGE und Z markierte Schichthöhe. Bei Dateien ohne diese Markierung dient die erste ebene Förderbewegung im Höhenbereich von 0,15 bis 0,35 mm als Bezug. Für bereits korrigierte Dateien lässt sich ein Bereich anhand der ersten 1536 Bytes des Druckpfads ausnehmen. Den Status zeigt `mp_first_layer`. Für die Rückkehr zur reinen Messung die JSON-Datei bei kaltem, ruhendem Drucker aus dem Konfigurationsordner verschieben und die App neu starten. Die ursprüngliche Höhenkarte bleibt erhalten.

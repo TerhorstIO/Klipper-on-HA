@@ -20,6 +20,10 @@
 *.cfg.bak
 printer-????????_??????.cfg
 printer_autosave.cfg
+mp_first_layer.json
+mp_r*_neu.cfg
+Messung-R*.json
+Hoehenkarte-R*.svg
 
 # Local tooling
 __pycache__/

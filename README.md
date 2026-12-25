@@ -6,6 +6,8 @@ Eine Home-Assistant-App für den **Monoprice MP Delta Pro**. Klipper und Moonrak
 
 ## Installation
 
+Die [Versionshinweise](mp_delta_pro/CHANGELOG.md) beschreiben die Änderungen der einzelnen App-Versionen.
+
 [![Repository in Home Assistant hinzufügen](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FTerhorstIO%2FKlipper-on-HA)
 
 1. Öffne den Link und bestätige das Repository. Alternativ trägst du im App-Store unter **⋮ → Repositories** die Adresse `https://github.com/TerhorstIO/Klipper-on-HA` ein.
@@ -31,6 +33,8 @@ Das mitgelieferte Druckprofil enthält die Geometrie, Temperaturregelung, Höhen
 ## Druckstatus im Dashboard
 
 Optional kannst du den internen Mosquitto-Broker und die MQTT-Integration mit Geräteerkennung verwenden. Schalte im Druckprofil `mqtt_status` ein. Die App meldet 13 Sensoren an, unter anderem für Temperaturen, Fortschritt, Druckdatei und geschätzte Restzeit. Alle MQTT-Nachrichten dienen der Anzeige.
+
+Die Zeile **Schicht** zeigt die aktuelle Schicht und die Gesamtzahl an. Fehlen diese Angaben in Klipper, wertet die App die Schichtmarkierungen in der Druckdatei aus. Die [Dokumentation](mp_delta_pro/DOCS.md) beschreibt die unterstützten Markierungen und die lokalen Korrekturen der ersten Schicht.
 
 Für ein eigenes Dashboard kannst du [Dashboard.json](Dashboard.json) in den Rohkonfigurationseditor eines **neuen, leeren Dashboards** kopieren. JSON ist gültiges YAML. Ersetze `APP_SLUG` durch den Namen hinter `/app/` in der Adresse der installierten App, bei lokaler Installation also `local_mp_delta_pro`. Falls Home Assistant bereits gleichnamige Sensoren hat, gleiche die Entitäts-IDs mit deinem Gerät ab.
 

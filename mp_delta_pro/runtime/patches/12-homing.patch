@@ -1,0 +1,34 @@
+--- a/klippy/extras/homing.py
++++ b/klippy/extras/homing.py
+@@ -137,12 +137,29 @@
+             haltpos = trigpos = movepos
+             over_steps = {sp.stepper_name: sp.halt_pos - sp.trig_pos
+                           for sp in self.stepper_positions}
+-            if any(over_steps.values()):
++            # MP Delta Pro: a stale 32-bit trigger clock may shift an
++            # early tower's apparent hit by a full counter period. Never
++            # convert an implausible delta into a Cartesian retract path.
++            reject_delta = False
++            if (type(kin).__name__ == 'DeltaKinematics'
++                and {'stepper_a', 'stepper_b', 'stepper_c'} <= over_steps.keys()):
++                for sp in self.stepper_positions:
++                    steps = over_steps[sp.stepper_name]
++                    delta = steps * sp.stepper.get_step_dist()
++                    if not abs(delta) <= 0.5:
++                        reject_delta = True
++                        error = error or (
++                            "G28 gestoppt: %s Stopp minus Schaltpunkt %+.4f mm"
++                            " (Grenze 0.5 mm). Keine Weiterfahrt."
++                            % (sp.stepper_name, delta))
++                        break
++            if not reject_delta and any(over_steps.values()):
+                 self.toolhead.set_position(movepos)
+                 halt_kin_spos = {s.get_name(): s.get_commanded_position()
+                                  for s in kin.get_steppers()}
+                 haltpos = self.calc_toolhead_pos(halt_kin_spos, over_steps)
+-            self.toolhead.set_position(haltpos)
++            if not reject_delta:
++                self.toolhead.set_position(haltpos)
+         # Signal homing/probing move complete
+         try:
+             self.printer.send_event("homing:homing_move_end", self)

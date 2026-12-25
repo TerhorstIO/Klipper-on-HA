@@ -1,0 +1,20 @@
+--- a/klippy/extras/mp_kaltstart.py
++++ b/klippy/extras/mp_kaltstart.py
+@@ -84,7 +84,9 @@
+             return (cfg.read_bytes(), cfg.with_name('lerdge_tft.cfg').read_bytes(),
+                     Path(__file__).read_bytes(),
+                     tuple((f.name, f.read_bytes()) for f in
+-                          sorted(cfg.parent.glob('mp_*.cfg'))))
++                          sorted(cfg.parent.glob('mp_*.cfg'))),
++                    tuple(f.read_bytes() for f in
++                          cfg.parent.glob('mp_first_layer.json')))
+         except (KeyError, OSError):
+             return None
+ 
+@@ -318,4 +320,6 @@
+ 
+ 
+ def load_config(config):
++    import mp_first_layer
++    mp_first_layer.attach(config)
+     return ColdReconnect(config)

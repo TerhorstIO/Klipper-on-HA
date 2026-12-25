@@ -1,0 +1,211 @@
+--- a/klippy/extras/mp_kaltstart.py
++++ b/klippy/extras/mp_kaltstart.py
+@@ -1,4 +1,4 @@
+-"""MP Delta Pro: reconnect the Klipper host after a cold Lerdge-X power cycle.
++"""MP Delta Pro: reconnect the Klipper host after a Lerdge-X power cycle.
+ 
+ The normal shutdown runs first. No motion, heating, homing, job resume or
+ firmware reset. After a handshake timeout listen only for the board's boot
+@@ -15,6 +15,8 @@
+ LOSS = "Lost communication with MCU 'mcu'"
+ BOOT = "MCU 'mcu' spontaneous restart"
+ NO_BOARD = "mcu 'mcu': Unable to connect"
++LOCKED = "Can not update MCU 'mcu' config as it is shutdown"
++OLD_BOARD = "MP: waiting for a fresh controller boot"
+ MOTORS = {"stepper_a", "stepper_b", "stepper_c", "extruder"}
+ 
+ 
+@@ -55,6 +57,8 @@
+         self.previous = self.since = None
+         self.reason = None
+         self.may_wait = False
++        self.last_safe = self.waiting_error = None
++        self.fresh_only = self.need_boot = False
+         self.fd = None
+         self.parser = None
+         self.buffer = b''
+@@ -64,6 +68,7 @@
+         # start_args survives a Klippy host reload only in this process.
+         # Remember only a verified reconnect or the very first host startup.
+         pending = self.args.pop('mp_cold_retry', None)
++        self.need_boot = self.args.pop('mp_need_boot', False)
+         self.signature = self._config()
+         start = self.args.get('start_reason')
+         self.may_wait = bool(self.signature and (start == 'startup' or (
+@@ -77,7 +82,9 @@
+         try:
+             cfg = Path(self.args['config_file'])
+             return (cfg.read_bytes(), cfg.with_name('lerdge_tft.cfg').read_bytes(),
+-                    Path(__file__).read_bytes())
++                    Path(__file__).read_bytes(),
++                    tuple((f.name, f.read_bytes()) for f in
++                          sorted(cfg.parent.glob('mp_*.cfg'))))
+         except (KeyError, OSError):
+             return None
+ 
+@@ -87,7 +94,41 @@
+         except Exception:
+             return False
+ 
++    def _stopped(self, now):
++        # This is NOT a licence to reuse an existing MCU configuration.
++        # Only a new, unconfigured controller may pass the second barrier.
++        def status(name):
++            return self.printer.lookup_object(name).get_status(now)
++        try:
++            state = status('print_stats')['state']
++            if state not in ('standby', 'cancelled', 'complete'):
++                return False
++            if (status('pause_resume')['is_paused']
++                    or status('virtual_sdcard')['is_active']
++                    or status('configfile')['save_config_pending']
++                    or status('manual_probe')['is_active']):
++                return False
++            drives = status('stepper_enable')['steppers']
++            if set(drives) != MOTORS:
++                return False
++            # A user may have initiated G28 just after cancelling.
++            # Discard that old session; never replay the move.
++            if state == 'standby' and (
++                    self.printer.lookup_object('gcode').get_mutex().test()
++                    or status('idle_timeout')['state'] not in ('Idle','Ready')
++                    or any(v is not False for v in drives.values())):
++                return False
++            for key, limit in (('extruder', 225), ('heater_bed', 70)):
++                h = status(key)
++                if (h['target'] != 0 or h['power'] != 0
++                        or not 5 < h['temperature'] < limit):
++                    return False
++            return state
++        except Exception:
++            return False
++
+     def _ready(self):
++        self.need_boot = False
+         self.may_wait = False
+         self.parser = None
+         self.reason = None
+@@ -96,7 +137,11 @@
+     def _poll(self, now):
+         if self.printer.is_shutdown():
+             return self.reactor.NEVER
+-        if self.printer.get_state_message()[1] != 'ready' or not self._cold(now):
++        ready = self.printer.get_state_message()[1] == 'ready'
++        # Record prior state. The shutdown handler itself zeros the targets.
++        sample = ready and self._stopped(now)
++        self.last_safe = (sample, now) if sample else None
++        if not ready or not self._cold(now):
+             self.since = self.previous = None
+         else:
+             if self.previous is None or now - self.previous > 3.0:
+@@ -107,8 +152,12 @@
+     def _lost(self, msg, details):
+         now = self.reactor.monotonic()
+         self.reason = None
+-        if (msg not in (LOSS, BOOT) or self.since is None or now - self.since < 30.
+-                or now - self.previous > 3. or not self._cold(now)):
++        if msg not in (LOSS, BOOT):
++            return
++        self.fresh_only = not (self.since is not None and now - self.since >= 30.
++                              and now - self.previous <= 3. and self._cold(now))
++        if self.fresh_only and (not self.last_safe or now - self.last_safe[1] > 3.
++                or self.last_safe[0] != self._stopped(now)):
+             return
+         try:
+             mcu = self.printer.lookup_object('mcu')
+@@ -118,9 +167,46 @@
+             mcu._serial.get_msgparser().lookup_msgid('starting')
+         except Exception:
+             return
+-        self._schedule(msg, 2.)
++        # Standard shutdown and emergency stop handlers have already run.
++        # Retire the dead session promptly; do not keep polling touch over it.
++        self._schedule(msg, 0.5 if self.fresh_only else 2.)
++
++    def _board_started(self, params):
++        # Called by SerialReader, only on the already identified MCU.
++        self.reactor.register_async_callback(self._after_boot)
++
++    def _watch_link(self, now):
++        # A boot frame with reset serial sequence may be discarded by
++        # the previous SerialReader. Use existing clock traffic only.
++        if not self.waiting_error or self.printer.is_shutdown():
++            return self.reactor.NEVER
++        mcu = self.printer.lookup_object('mcu')
++        if not mcu._clocksync.is_active():
++            self._after_boot(now)
++            return self.reactor.NEVER
++        return now + 0.5
++
++    def _after_boot(self, now):
++        reason, self.waiting_error = self.waiting_error, None
++        if reason and not self.printer.is_shutdown():
++            self.need_boot = True
++            self._schedule(reason, 0.5)
+ 
+     def _failed(self, msg, details):
++        # An already locked controller must NEVER be reset automatically.
++        # Accept a real later power cycle on the existing verified connection.
++        if (self.may_wait and msg == 'MCU error during connect'
++                and details.get('error') in (LOCKED, OLD_BOARD)
++                and not self.printer.is_shutdown()):
++            mcu = self.printer.lookup_object('mcu')
++            if (self._config() == self.signature and not mcu._conn_helper.is_shutdown()
++                    and mcu._conn_helper.get_serialport() == (mp_uart.PORT, mp_uart.BAUD)
++                    and mcu._serial.serial_dev is not None):
++                self.waiting_error = details['error']
++                mcu._serial.register_response(self._board_started, 'starting')
++                self.reactor.register_timer(self._watch_link, self.reactor.NOW)
++                logging.info('mp_kaltstart: waiting for physical controller restart')
++            return
+         # The native UART handshake times out after about 90 seconds.
+         # No serial writes or periodic restarts while the board stays off.
+         if (self.may_wait and msg == 'MCU error during connect'
+@@ -184,8 +270,13 @@
+         if msg.split('\n', 1)[0] != reason:
+             return self.reactor.NEVER
+         if reason in (LOSS, BOOT):
+-            if (state != 'shutdown' or self.printer.mp_shutdown_count != 1
+-                    or not self._cold(now, fresh=False)):
++            if state != 'shutdown' or self.printer.mp_shutdown_count != 1:
++                return self.reactor.NEVER
++            if self.fresh_only:
++                if not self.last_safe or self._stopped(now) != self.last_safe[0]:
++                    return self.reactor.NEVER
++                self.need_boot = True
++            elif not self._cold(now, fresh=False):
+                 return self.reactor.NEVER
+         elif state != 'error' or not self.may_wait or self.printer.is_shutdown():
+             return self.reactor.NEVER
+@@ -197,6 +288,7 @@
+             logging.exception('mp_kaltstart: reconnect blocked')
+             return self.reactor.NEVER
+         self.args['mp_cold_retry'] = self.signature
++        self.args['mp_need_boot'] = self.need_boot
+         logging.info('mp_kaltstart: host reconnect after %s', reason)
+         self.printer.request_exit('restart')
+         return self.reactor.NEVER
+@@ -204,7 +296,8 @@
+     def get_status(self, eventtime):
+         qualified = (self.since is not None and eventtime - self.since >= 30.
+                      and eventtime - self.previous <= 3. and not self.printer.is_shutdown())
+-        return {'cold_idle': qualified, 'waiting_boot': self.fd is not None}
++        return {'cold_idle': qualified, 'waiting_boot': (
++                self.fd is not None or self.waiting_error is not None)}
+ 
+ 
+ def listen_port(path):
+--- a/klippy/mcu.py
++++ b/klippy/mcu.py
+@@ -1068,6 +1068,11 @@
+         # Finalize the config and check if a restart is needed
+         restart_helper = self._conn_helper.get_restart_helper()
+         config_params = self._send_get_config()
++        # Host-only recovery outside cold idle requires a fresh MCU. Do
++        # not reuse the previous configuration, or send even the init list.
++        mp = self._printer.lookup_object('mp_kaltstart', None)
++        if mp is not None and mp.need_boot and config_params['is_config']:
++            raise error("MP: waiting for a fresh controller boot")
+         if not config_params['is_config']:
+             # Not configured - sending full config will be required
+             restart_helper.check_restart_on_send_config()

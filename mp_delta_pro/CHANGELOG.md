@@ -1,5 +1,19 @@
 # Änderungen
 
+## 0.1.8
+
+Das Home-Assistant-Dashboard zeigt beim Drucken die aktuelle Schicht und die Gesamtzahl an. Fehlen Klipper die Angaben, wertet die App die Schichtmarkierungen und die Leseposition in der Druckdatei aus. Auch bei einer Pause bleibt die Schicht sichtbar. Die Druckdatei bleibt unverändert.
+
+## 0.1.7
+
+Die erste Schicht kann über eine lokale Datei an einzelnen Stellen korrigiert werden. Die App prüft dafür das aktive Höhenprofil und dessen Messwerte. Ohne diese Datei bleiben die Druckbahnen unverändert. Die Änderungen für Wiederverbindung und Referenzfahrt aus 0.1.6 sind enthalten.
+
+## 0.1.6
+
+Nach einem Abbruch oder während des Abkühlens kann die App die Anzeige nach einem Neustart der Druckerplatine wieder verbinden. Beide Heizungen müssen zuvor ausgeschaltet gewesen sein. Alte Fahrbefehle und Druckaufträge werden verworfen. Die App setzt die Firmware nie selbst zurück. Ein Not-Aus oder ein Gerätefehler erfordert weiterhin eine Prüfung.
+
+G28 prüft vor dem Rückzug, ob Schalt- und Stoppunkt jedes Turms plausibel zusammenpassen. Bei mehr als 0,5 mm Abweichung bricht Klipper die Referenzfahrt ab. Bei einem Abbruch können die Motoren freigegeben werden. Vor einer weiteren Fahrt die Mechanik und die Schalter prüfen.
+
 ## 0.1.5
 
 KlipperScreen und die übrigen App-Dienste übernehmen die Zeitzone von Home Assistant mit Sommer- und Winterzeit. Fehlt eine gültige Zone, verwendet die App UTC.

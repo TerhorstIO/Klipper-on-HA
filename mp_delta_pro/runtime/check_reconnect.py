@@ -139,7 +139,7 @@ class Reconnect(unittest.TestCase):
 
     def test_activity(self):
         for name, key, value in [
-                ('extruder','target',205), ('heater_bed','temperature',50),
+                ('extruder','target',205), ('heater_bed','temperature',75),
                 ('pause_resume','is_paused',True), ('print_stats','state','printing'),
                 ('virtual_sdcard','is_active',True), ('manual_probe','is_active',True),
                 ('configfile','save_config_pending',True), ('stepper_enable','steppers',{'a': True})]:
@@ -150,11 +150,123 @@ class Reconnect(unittest.TestCase):
             self.c._reload(43.)
             self.assertIsNone(self.p.run_result, name)
 
-    def test_not_qualified(self):
-        self.idle(20)
+    def _restart_host(self):
         self.p.invoke_shutdown(cold.LOSS)
-        self.c._reload(23.)
+        self.c._reload(self.r.monotonic() + 1.)
+        self.assertEqual(self.p.run_result, 'restart')
+        self.assertTrue(self.args['mp_need_boot'])
+        self.args['start_reason'] = 'restart'
+        self.boot()
+        self.assertTrue(self.c.need_boot)
+
+    def test_short_idle_requires_fresh_mcu(self):
+        self.idle(20)
+        self._restart_host()
+        helper = mcu.MCUConfigHelper.__new__(mcu.MCUConfigHelper)
+        helper._printer = self.p
+        helper._conn_helper = self.device._conn_helper
+        helper._send_get_config = Mock(return_value={'is_config': 1})
+        helper._send_cfg_init_commands = Mock()
+        helper._finalize_config = Mock()
+        with self.assertRaisesRegex(mcu.error, cold.OLD_BOARD):
+            helper._connect()
+        helper._finalize_config.assert_not_called()
+        helper._send_cfg_init_commands.assert_not_called()
+        helper._send_get_config.return_value = {'is_config': 0}
+        helper._finalize_config.side_effect = RuntimeError('fresh config')
+        with self.assertRaisesRegex(RuntimeError, 'fresh config'):
+            helper._connect()
+
+    def test_cancelled_hot_then_off_and_boot(self):
+        self.state['print_stats']['state'] = 'cancelled'
+        self.state['idle_timeout']['state'] = 'Printing'
+        self.state['stepper_enable']['steppers']['stepper_b'] = True
+        self.state['extruder']['temperature'] = 106
+        self.state['heater_bed']['temperature'] = 51
+        self.p.objects['gcode'].get_mutex.return_value.test.return_value = True
+        self.idle(10)
+        self._restart_host()
+        self.off()
+        self.assertEqual(self.c.fd, 91)
         self.assertIsNone(self.p.run_result)
+        msg = [7, 0x10] + self.c.parser.create_command("starting")
+        msg = bytes(msg + msgproto.crc16_ccitt(msg) + [msgproto.MESSAGE_SYNC])
+        with patch.object(cold.os, "read", return_value=msg):
+            self.c._listen(1.)
+        self.c._reload(3.)
+        self.assertEqual(self.p.run_result, 'restart')
+        self.assertTrue(self.args['mp_need_boot'])
+        self.boot()
+        self.assertTrue(self.c.need_boot)
+        self.idle(1)
+        self.assertFalse(self.c.need_boot)
+
+    def test_board_lock_only_listens_for_new_boot(self):
+        for reason in (cold.LOCKED, cold.OLD_BOARD):
+            self.args['start_reason'] = 'startup'
+            self.device._serial.serial_dev = object()
+            self.boot()
+            self.off(reason)
+            self.assertTrue(self.c.get_status(2.)['waiting_boot'])
+            self.assertIsNone(self.p.run_result)
+            fn, kind = self.device._serial.register_response.call_args.args
+            self.assertEqual(kind, 'starting')
+            fn({})
+            self.r.register_async_callback.assert_called_once_with(self.c._after_boot)
+            self.c._after_boot(4.)
+            self.c._reload(5.)
+            self.assertEqual(self.p.run_result, 'restart')
+            self.assertTrue(self.args['mp_need_boot'])
+            self.device._serial.send.assert_not_called()
+
+    def test_locked_board_lost_boot_frame(self):
+        self.device._serial.serial_dev = object()
+        self.off(cold.LOCKED)
+        self.device._clocksync.is_active.return_value = True
+        self.assertEqual(self.c._watch_link(8.), 8.5)
+        self.assertIsNone(self.p.run_result)
+        self.device._clocksync.is_active.return_value = False
+        self.assertEqual(self.c._watch_link(8.5), self.r.NEVER)
+        self.c._reload(9.)
+        self.assertTrue(self.args['mp_need_boot'])
+        self.assertEqual(self.p.run_result, 'restart')
+
+    def test_warm_standby(self):
+        self.state['heater_bed']['temperature'] = 50
+        self.idle()
+        self._restart_host()
+
+    def test_cancel_veto(self):
+        for reason in ('active heater', 'power', 'second stop', 'bad sensor',
+                       'paused', 'stale', 'config', 'usb', 'MCU shutdown'):
+            self.boot()
+            self.state['print_stats']['state'] = 'cancelled'
+            if reason == 'active heater':
+                self.state['extruder']['target'] = 210
+            if reason == 'power':
+                self.state['heater_bed']['power'] = .08
+            if reason == 'bad sensor':
+                self.state['extruder']['temperature'] = 0
+            if reason == 'paused':
+                self.state['pause_resume']['is_paused'] = True
+            self.idle()
+            self.state['extruder']['target'] = 0
+            self.state['heater_bed']['power'] = 0
+            if reason == 'stale':
+                self.r.monotonic.return_value += 6
+            self.p.invoke_shutdown(cold.LOSS)
+            if reason == 'second stop':
+                self.p.invoke_shutdown('Emergency stop')
+            if reason == 'MCU shutdown':
+                self.device._conn_helper.is_shutdown.return_value = True
+            if reason == 'config':
+                self.cfg.with_name('mp_limits.cfg').write_text('changed')
+            if reason == 'usb':
+                self.verify.side_effect = RuntimeError('adapter changed')
+            self.c._reload(45.)
+            self.assertIsNone(self.p.run_result, reason)
+            self.verify.side_effect = None
+            self.device._conn_helper.is_shutdown.return_value = False
 
     def test_late_fault(self):
         self.idle()
