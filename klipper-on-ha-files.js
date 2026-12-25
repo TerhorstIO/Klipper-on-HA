@@ -23,8 +23,10 @@ function locked(q) {
       !["standby","complete","cancelled"].includes(q.print_stats?.state) ||
       !["Idle","Ready"].includes(q.idle_timeout?.state) || q.motion_report?.live_velocity!==0)
     return "Drucker beschäftigt. Kein weiterer Start möglich.";
-  if (![q.extruder,q.heater_bed].every(h => h?.target===0 && Number.isFinite(h.temperature) && h.temperature>0 && h.temperature<50))
-    return "Bitte warten, bis die Heizungen aus und Düse und Bett unter 50 °C sind.";
+  // The printer's start macro controls heating and the permitted temperature range.
+  if (![q.extruder,q.heater_bed].every(h => Number.isFinite(h?.temperature) && h.temperature>0 &&
+      Number.isFinite(h.target) && h.target>=0))
+    return "Temperatur oder Sollwert von Düse oder Bett fehlt oder ist ungültig.";
   return "";
 }
 
